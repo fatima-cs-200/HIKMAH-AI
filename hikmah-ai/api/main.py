@@ -19,7 +19,7 @@ from utils.logger import logger
 async def lifespan(app: FastAPI):
     """Application startup / shutdown lifecycle."""
     logger.info(f"Starting {settings.app_name} v{settings.app_version}")
-    logger.info(f"Ollama endpoint: {settings.ollama_base_url} | Model: {settings.ollama_model}")
+    logger.info(f"Groq model: {settings.groq_model}")
     logger.info(f"ChromaDB path: {settings.chroma_persist_dir}")
     yield
     logger.info(f"{settings.app_name} shutting down.")

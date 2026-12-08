@@ -1,23 +1,25 @@
-"""
-HIKMAH AI — Streamlit Frontend
-Dark luxury Islamic-tech interface.
-"""
-
 import sys
 from pathlib import Path
-
-# Add project root to sys.path so `from utils.config import ...` works
-# whether Streamlit is launched via `start_frontend.py` or directly.
-_ROOT = Path(__file__).resolve().parent.parent
-if str(_ROOT) not in sys.path:
-    sys.path.insert(0, str(_ROOT))
-
+import os
 import json
 import time
 from datetime import datetime
 from typing import Optional
+
 import streamlit as st
-import requests
+
+# Add project root to sys.path so `from utils.config import ...` works
+_ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+# Pull Streamlit Cloud secrets into os.environ so config.py / rag_chain.py pick them up
+for _k, _v in st.secrets.items():
+    os.environ.setdefault(_k, str(_v))
+
+from retrieval.rag_chain import HikmahRAGChain
+from retrieval.retriever import HikmahRetriever
+from utils.config import settings
 
 # ── Page config (must be first Streamlit call) ──────────────────────────────
 st.set_page_config(
@@ -28,7 +30,23 @@ st.set_page_config(
 )
 
 API_BASE = "http://localhost:8000/api/v1"
+@st.cache_resource
+def get_rag_chain():
+    return HikmahRAGChain()
 
+
+@st.cache_resource
+def get_retriever():
+    return HikmahRetriever()
+
+
+@st.cache_resource
+def ensure_data_ingested():
+    from ingestion.quran_ingestor import QuranIngestor
+    from ingestion.hadith_ingestor import HadithIngestor
+    QuranIngestor().ingest()
+    HadithIngestor().ingest()
+    return True
 # ── CSS Styling ──────────────────────────────────────────────────────────────
 def inject_css():
     st.markdown("""
@@ -238,23 +256,24 @@ def source_card(source: dict, index: int):
 
 def api_health():
     try:
-        r = requests.get(f"{API_BASE}/health", timeout=5)
-        return r.json() if r.status_code == 200 else None
-    except Exception:
+        retriever = get_retriever()
+        return {
+            "status": "healthy",
+            "app_name": settings.app_name,
+            "version": settings.app_version,
+            "ollama_connected": bool(settings.groq_api_key),  # repurposed: LLM available
+            "quran_verses": retriever._quran_col.count(),
+            "hadith_count": retriever._hadith_col.count(),
+        }
+    except Exception as e:
+        st.error(f"Health check failed: {e}")
         return None
 
 
 def api_query(question: str, top_k: int, source_filter: Optional[str]) -> Optional[dict]:
     try:
-        payload = {"question": question, "top_k": top_k, "source_filter": source_filter}
-        r = requests.post(f"{API_BASE}/query", json=payload, timeout=120)
-        if r.status_code == 200:
-            return r.json()
-        st.error(f"API error {r.status_code}: {r.text}")
-        return None
-    except requests.exceptions.ConnectionError:
-        st.error("Cannot connect to HIKMAH AI backend. Is the FastAPI server running?")
-        return None
+        rag = get_rag_chain()
+        return rag.query(question, top_k=top_k, source_filter=source_filter)
     except Exception as e:
         st.error(f"Unexpected error: {e}")
         return None
@@ -262,12 +281,21 @@ def api_query(question: str, top_k: int, source_filter: Optional[str]) -> Option
 
 def api_search(query: str, source: str, top_k: int) -> Optional[dict]:
     try:
-        payload = {"query": query, "source": source, "top_k": top_k}
-        r = requests.post(f"{API_BASE}/search", json=payload, timeout=30)
-        return r.json() if r.status_code == 200 else None
+        retriever = get_retriever()
+        sf = None if source == "all" else source
+        chunks = retriever.retrieve(query, top_k=top_k, source_filter=sf)
+        results = [
+            {
+                "citation": c.citation,
+                "source": c.source,
+                "confidence": c.confidence_pct,
+                "metadata": c.metadata,
+            }
+            for c in chunks
+        ]
+        return {"results": results}
     except Exception:
         return None
-
 
 # ── Session state init ────────────────────────────────────────────────────────
 
@@ -430,12 +458,17 @@ def render_chat_page(top_k: int, source_filter: Optional[str]):
     # Input area
     st.markdown("<div style='height:20px;'></div>", unsafe_allow_html=True)
 
-    prefill = st.session_state.pop("prefill_question", "")
+  # If a suggestion was clicked, process it directly instead of
+    # relying on the text_input to reflect it (Streamlit ignores value=
+    # once a widget with this key has already rendered).
+    pending = st.session_state.pop("prefill_question", None)
+    if pending:
+        _handle_chat_query(pending, top_k, source_filter)
+
     col1, col2 = st.columns([5, 1])
     with col1:
         question = st.text_input(
             "Ask your question",
-            value=prefill,
             placeholder="e.g. What does Islam say about seeking knowledge?",
             label_visibility="collapsed",
             key="chat_input",
@@ -443,9 +476,8 @@ def render_chat_page(top_k: int, source_filter: Optional[str]):
     with col2:
         ask_btn = st.button("Ask ✦", use_container_width=True, key="ask_btn")
 
-    if (ask_btn or question) and question.strip():
-        if ask_btn or (question != prefill and question.strip()):
-            _handle_chat_query(question.strip(), top_k, source_filter)
+    if ask_btn and question.strip():
+        _handle_chat_query(question.strip(), top_k, source_filter)
 
 
 def _handle_chat_query(question: str, top_k: int, source_filter: Optional[str]):
@@ -657,6 +689,7 @@ def render_dashboard_page():
 def main():
     inject_css()
     init_session()
+    ensure_data_ingested()
     top_k, source_filter = render_sidebar()
 
     page = st.session_state.active_page

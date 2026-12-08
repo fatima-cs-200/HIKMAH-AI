@@ -8,23 +8,23 @@ python-multipart==0.0.29
 streamlit==1.35.0
 
 # ── Data validation ────────────────────────────────────────────────────────────
-pydantic==2.7.1
+pydantic==2.10.6
 pydantic-settings==2.2.1
 
 # ── LangChain ─────────────────────────────────────────────────────────────────
 langchain==0.2.1
 langchain-community==0.2.1
-langchain-core==0.2.1
-langchain-chroma==0.1.1
+langchain-core==0.2.26
+langchain-chroma==0.1.2
+langchain-groq==0.1.9
+langchain-text-splitters==0.2.1
 
 # ── Vector DB ─────────────────────────────────────────────────────────────────
 chromadb==0.5.0
 
 # ── Embeddings & ML ───────────────────────────────────────────────────────────
+torch>=2.3.1
 sentence-transformers==3.0.0
-# NOTE: Install torch separately with CPU-only build to avoid the 228MB MKL package:
-#   pip install torch --index-url https://download.pytorch.org/whl/cpu --no-deps
-# torch is intentionally excluded from this file.
 
 # ── Ollama ────────────────────────────────────────────────────────────────────
 ollama==0.2.1
